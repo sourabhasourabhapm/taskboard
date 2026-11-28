@@ -21,7 +21,27 @@ def test_health(client):
 def test_index_serves_ui(client):
     res = client.get("/")
     assert res.status_code == 200
-    assert "Taskboard" in res.text
+    html = res.text
+    assert "Taskboard" in html
+    for status, heading in (
+        ("todo", "To do"),
+        ("in_progress", "In progress"),
+        ("done", "Done"),
+    ):
+        assert f'data-status="{status}"' in html
+        assert heading in html
+    assert "Move back" in html and "Move forward" in html
+    assert "@media (max-width: 720px)" in html
+    assert "grid-template-columns:1fr" in html
+
+
+def test_board_move_persists_across_reload(client):
+    task_id = client.post("/api/tasks", json={"title": "Move me"}).json()["id"]
+    for target_status in ("in_progress", "done", "in_progress"):
+        res = client.patch(f"/api/tasks/{task_id}", json={"status": target_status})
+        assert res.status_code == 200
+        tasks = client.get("/api/tasks").json()
+        assert tasks == [{**tasks[0], "status": target_status}]
 
 
 def test_create_and_list(client):
