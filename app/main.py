@@ -61,8 +61,8 @@ def create_app(db_path: str | None = None) -> FastAPI:
     store = TaskStore(db_path or os.getenv("DB_PATH", ":memory:"))
     app = FastAPI(title="Taskboard", version=__version__)
 
-    @app.get("/healthz")
-    def healthz() -> dict:
+    @app.get("/health")
+    def health() -> dict:
         return {
             "status": "ok",
             "version": os.getenv("APP_VERSION", __version__),

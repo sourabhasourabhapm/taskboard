@@ -84,7 +84,7 @@ What it sets up:
 
 ## 5. First deploy
 
-Push to `main` (or run **Actions → Deploy → Run workflow**). After CI passes, the Deploy workflow builds the image, deploys it to Cloud Run and checks `/healthz`. The URL appears in the run summary.
+Push to `main` (or run **Actions → Deploy → Run workflow**). After CI passes, the Deploy workflow builds the image, deploys it to Cloud Run and checks `/health`. The URL appears in the run summary.
 
 The service is public (`--allow-unauthenticated`) and capped at one instance, which keeps it inside Cloud Run's free tier for a demo.
 Tasks are stored in SQLite inside the container, so they reset on each deploy until the Firestore story is done.
