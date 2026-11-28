@@ -179,3 +179,12 @@ def test_init_sentry_handles_missing_sdk(monkeypatch):
 
     monkeypatch.setattr(builtins, "__import__", fake_import)
     assert init_sentry() is False
+
+
+def test_no_cloud_run_reserved_paths():
+    app = create_app(db_path=":memory:")
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        assert not path.endswith("z"), f"Cloud Run reserves paths ending in 'z': {path}"
+        assert not path.startswith("/_ah/"), f"Cloud Run reserves /_ah/* paths: {path}"
+        assert path != "/eventlog", "Cloud Run reserves /eventlog"

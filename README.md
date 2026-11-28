@@ -96,6 +96,10 @@ In production (`APP_ENV=prod`), tasks are stored in **Google Firestore** (`STORA
    This stores the DSN in Secret Manager, lets only the runtime account read it, and sets `USE_SENTRY=true`.
 3. Redeploy. Errors now arrive in Sentry tagged with the release (the git SHA). In Sentry, add the Jira integration so an error can become a `DEV` bug in one click.
 
+## 6b. Uptime check and alert (optional, 2 min)
+
+`ALERT_EMAIL='you@example.com' ./infra/gcp-setup.sh <project-id> <owner>/taskboard asia-south1` creates a Cloud Monitoring uptime check on `/health` (never `/healthz`, which Cloud Run reserves) and sends an email if `/health` fails for 5 minutes.
+
 ## 7. The daily loop
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). In short:
