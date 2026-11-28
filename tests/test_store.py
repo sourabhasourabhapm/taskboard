@@ -161,6 +161,9 @@ def test_create_store_selects_backend(monkeypatch):
     assert isinstance(create_store(":memory:"), TaskStore)
     assert isinstance(create_store(), TaskStore)
 
+    monkeypatch.setenv("APP_ENV", "staging")
+    assert isinstance(create_store(), TaskStore)
+
     monkeypatch.setenv("APP_ENV", "prod")
     prod_store = create_store()
     assert isinstance(prod_store, FirestoreTaskStore)
