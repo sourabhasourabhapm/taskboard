@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Taskboard</title>
+  <style>
+    :root { --bg:#f6f5f2; --card:#fff; --ink:#1f1e1c; --muted:#6b6862; --accent:#c4532d; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background:var(--bg); color:var(--ink); }
+    header { padding:24px 32px 8px; display:flex; align-items:baseline; gap:12px; }
+    h1 { margin:0; font-size:28px; }
+    #version { color:var(--muted); font-size:13px; }
+    form { padding:8px 32px 16px; display:flex; gap:8px; }
+    input { flex:1; max-width:420px; padding:10px 12px; border:1px solid #d6d3cc; border-radius:8px; font-size:15px; }
+    button { padding:8px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-size:14px; cursor:pointer; }
+    button.ghost { background:transparent; color:var(--muted); padding:4px 8px; }
+    main { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; padding:0 32px 32px; }
+    section { background:#ebe9e4; border-radius:12px; padding:12px; min-height:200px; }
+    section h2 { font-size:14px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:4px 4px 12px; }
+    .task { background:var(--card); border-radius:8px; padding:10px 12px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; gap:8px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+    .task span { flex:1; }
+    .actions { display:flex; gap:2px; }
+    @media (max-width: 720px) { main { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <header><h1>Taskboard</h1><span id="version"></span></header>
+  <form id="new-task">
+    <input id="title" placeholder="Add a task…" maxlength="200" required aria-label="Task title">
+    <button type="submit">Add</button>
+  </form>
+  <main>
+    <section data-status="todo"><h2>To do</h2><div class="list"></div></section>
+    <section data-status="in_progress"><h2>In progress</h2><div class="list"></div></section>
+    <section data-status="done"><h2>Done</h2><div class="list"></div></section>
+  </main>
+  <script>
+    const ORDER = ["todo", "in_progress", "done"];
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+      if (!res.ok && res.status !== 204) throw new Error(await res.text());
+      return res.status === 204 ? null : res.json();
+    }
+
+    function button(label, title, onClick) {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "ghost"; b.textContent = label; b.title = title;
+      b.addEventListener("click", onClick);
+      return b;
+    }
+
+    async function render() {
+      const tasks = await api("/api/tasks");
+      document.querySelectorAll("section").forEach(s => s.querySelector(".list").replaceChildren());
+      for (const t of tasks) {
+        const row = document.createElement("div");
+        row.className = "task";
+        const text = document.createElement("span");
+        text.textContent = t.title;           // textContent: never inject HTML
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        const i = ORDER.indexOf(t.status);
+        if (i > 0) actions.append(button("←", "Move back", () => move(t.id, ORDER[i - 1])));
+        if (i < ORDER.length - 1) actions.append(button("→", "Move forward", () => move(t.id, ORDER[i + 1])));
+        actions.append(button("✕", "Delete", () => remove(t.id)));
+        row.append(text, actions);
+        document.querySelector(`section[data-status="${t.status}"] .list`).append(row);
+      }
+    }
+
+    async function move(id, status) { await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }); render(); }
+    async function remove(id) { await api(`/api/tasks/${id}`, { method: "DELETE" }); render(); }
+
+    document.getElementById("new-task").addEventListener("submit", async e => {
+      e.preventDefault();
+      const input = document.getElementById("title");
+      if (!input.value.trim()) return;
+      await api("/api/tasks", { method: "POST", body: JSON.stringify({ title: input.value }) });
+      input.value = "";
+      render();
+    });
+
+    api("/healthz").then(h => { document.getElementById("version").textContent = `v${h.version} · ${h.env}`; });
+    render();
+  </script>
+</body>
+</html>

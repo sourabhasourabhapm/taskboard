@@ -1,0 +1,26 @@
+# Every PR title must carry a Jira key such as "DEV-12: Add task filter",
+# so Jira links the PR, its commits and its deployment to the ticket.
+name: Jira key check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: PR title has a Jira key
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          JIRA_KEY: ${{ vars.JIRA_PROJECT_KEY || 'DEV' }}
+        run: |
+          if echo "$TITLE" | grep -Eq "^${JIRA_KEY}-[0-9]+"; then
+            echo "OK: $TITLE"
+          else
+            echo "::error::PR title must start with a Jira key, e.g. ${JIRA_KEY}-12: Short description"
+            exit 1
+          fi

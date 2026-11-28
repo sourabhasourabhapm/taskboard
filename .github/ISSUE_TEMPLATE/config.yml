@@ -1,0 +1,6 @@
+# Work is tracked in Jira; GitHub issues are off for this repo's team.
+blank_issues_enabled: false
+contact_links:
+  - name: Create a Jira ticket
+    url: https://sourabhapm.atlassian.net/jira/software/c/projects/DEV/boards/34
+    about: Bugs and features go in the DEV project in Jira.

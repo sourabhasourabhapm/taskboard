@@ -1,0 +1,116 @@
+Issue Id,Parent Id,Issue Type,Summary,Description,Priority,Labels,Story Points
+F1,,Epic,Project foundation,"Repo, CI, Jira links and team workflow.
+
+Initiative: INIT-taskboard",High,INIT-taskboard feature,
+F2,,Epic,Task API,"REST API for creating, moving and storing tasks.
+
+Initiative: INIT-taskboard",High,INIT-taskboard feature,
+F3,,Epic,Web UI,"Board view in the browser.
+
+Initiative: INIT-taskboard",High,INIT-taskboard feature,
+F4,,Epic,Deploy and operate,"Google Cloud Run, staging, monitoring and alerts.
+
+Initiative: INIT-taskboard",High,INIT-taskboard feature,
+S1,F1,Story,Create GitHub repo and protect main,"As a developer I want a protected main branch so that only reviewed, tested code ships.
+
+Acceptance criteria:
+- Given the repo exists, when I push directly to main, then GitHub refuses it
+- Given a PR, when CI or the Jira-key check fails, then it cannot be merged
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-1 setup,1
+S2,F1,Story,"CI: lint, test and build on every PR","As a developer I want automatic checks on every PR so that mistakes are caught early.
+
+Acceptance criteria:
+- Given a PR, when it opens, then ruff, pytest (80% coverage gate) and a Docker health check run
+- Given any check fails, when I open the PR, then the failure is shown with logs
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-1 ci,2
+S3,F1,Story,Link Jira and GitHub,"As a PM I want code activity on Jira tickets so that I can see progress without asking.
+
+Acceptance criteria:
+- Given a branch, commit or PR with a DEV key, when it is pushed, then it shows on that Jira ticket
+- Given a deploy of that commit, when it finishes, then the ticket shows the deployment
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",High,INIT-taskboard sprint-1 setup,1
+S4,F4,Story,Google Cloud project setup,"As a developer I want GitHub to deploy without stored keys so that no credential can leak.
+
+Acceptance criteria:
+- Given infra/gcp-setup.sh has run, when the Deploy workflow runs, then it signs in through Workload Identity Federation
+- Given the project, when I list service-account keys, then none exist
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-1 gcp setup,2
+S5,F2,Story,CRUD endpoints for tasks,"As a team member I want to add, change and delete tasks so that the board stays current.
+
+Acceptance criteria:
+- Given a title, when I POST /api/tasks, then a task is created in 'todo' (201)
+- Given an empty title, when I POST, then I get 422 and nothing is created
+- Given a missing id, when I GET, PATCH or DELETE it, then I get 404
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-2 api,3
+S6,F2,Story,Filter tasks by status,"As a team member I want to list only done tasks so that I can see what finished.
+
+Acceptance criteria:
+- Given tasks in several statuses, when I GET /api/tasks?status=done, then only done tasks return
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Medium,INIT-taskboard sprint-2 api,1
+S7,F3,Story,Three-column board,"As a team member I want To do / In progress / Done columns so that status is visible at a glance.
+
+Acceptance criteria:
+- Given tasks, when I open the board, then each is in its status column
+- Given a task, when I press the arrows, then it moves one column and stays after refresh
+- Given a phone screen, when I open the board, then the columns stack
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-2 ui,3
+S8,F4,Story,Auto-deploy main to Cloud Run,"As a developer I want main deployed automatically so that releases are routine.
+
+Acceptance criteria:
+- Given CI passed on main, when the Deploy workflow runs, then the new image is live
+- Given the deploy, when /healthz does not answer 200, then the run fails
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-2 gcp cd,3
+S9,F2,Story,Persist tasks in Firestore,"As a team member I want my tasks kept across deploys so that nothing is lost.
+
+Acceptance criteria:
+- Given tasks exist, when a new version deploys, then all tasks are still there
+- Given the runtime service account, when I check its roles, then it has only roles/datastore.user
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Highest,INIT-taskboard sprint-3 api gcp go-live-blocker,5
+S10,F4,Story,Staging environment,"As QA I want a staging service so that I can test before production.
+
+Acceptance criteria:
+- Given a merge to main, when CI passes, then staging deploys first
+- Given staging is healthy, when production deploys, then it uses the same image
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",High,INIT-taskboard sprint-3 gcp cd,5
+S11,F4,Story,Sentry error tracking,"As a developer I want errors reported with the release so that I can fix them fast.
+
+Acceptance criteria:
+- Given SENTRY_DSN is stored, when the app raises an error, then it appears in Sentry tagged with the git SHA
+- Given a Sentry error, when I choose Create Jira issue, then a DEV bug is created
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",High,INIT-taskboard sprint-3 monitoring,2
+S12,F4,Story,Uptime check and alert,"As the PM I want to know when the board is down so that we can act before users notice.
+
+Acceptance criteria:
+- Given /healthz fails for 5 minutes, when the uptime check runs, then an email alert is sent
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",High,INIT-taskboard sprint-3 monitoring gcp,2
+S13,F2,Story,Due dates on tasks,"As a team member I want due dates so that urgent work stands out.
+
+Acceptance criteria:
+- Given a task with a past due date, when I open the board, then it is marked overdue and sorted first
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Low,INIT-taskboard next-release api,3
+S14,F3,Story,Drag and drop between columns,"As a team member I want to drag tasks so that moving them is quicker.
+
+Acceptance criteria:
+- Given a task, when I drag it to another column, then its status changes; the arrow buttons still work from the keyboard
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Low,INIT-taskboard next-release ui,3
+S15,F3,Story,Empty and error states,"As a team member I want clear messages so that I know when something is wrong.
+
+Acceptance criteria:
+- Given an empty column, when I open the board, then it shows a short hint
+- Given the API is down, when the board loads, then a banner says so
+
+Initiative: INIT-taskboard (see the Taskboard charter in Confluence)",Low,INIT-taskboard next-release ui,2
