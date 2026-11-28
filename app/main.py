@@ -23,7 +23,7 @@ Status = Literal["todo", "in_progress", "done"]
 
 def init_sentry() -> bool:
     """Turn on Sentry error tracking when SENTRY_DSN is set (optional)."""
-    dsn = os.getenv("SENTRY_DSN")
+    dsn = os.getenv("SENTRY_DSN", "").strip()
     if not dsn:
         return False
     try:
