@@ -18,6 +18,15 @@ def test_health(client):
     assert "env" in data
 
 
+def test_health_reports_staging_env(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("APP_VERSION", "abc123def456")
+    staging_client = TestClient(create_app(db_path=":memory:"))
+    res = staging_client.get("/health")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok", "version": "abc123def456", "env": "staging"}
+
+
 def test_index_serves_ui(client):
     res = client.get("/")
     assert res.status_code == 200

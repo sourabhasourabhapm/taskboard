@@ -84,7 +84,7 @@ What it sets up:
 
 ## 5. First deploy
 
-Push to `main` (or run **Actions → Deploy → Run workflow**). After CI passes, the Deploy workflow builds the image, deploys it to Cloud Run and checks `/health`. The URL appears in the run summary.
+Push to `main` (or run **Actions → Deploy → Run workflow**). After CI passes, the Deploy workflow builds the image once, deploys `taskboard-staging` and checks `/health`, then promotes that exact image to `taskboard` (production) and checks `/health`. Both URLs appear in the run summary.
 
 The service is public (`--allow-unauthenticated`) and capped at one instance, which keeps it inside Cloud Run's free tier for a demo.
 In production (`APP_ENV=prod`), tasks are stored in **Google Firestore** (`STORAGE_BACKEND=firestore`); local runs and tests default to SQLite (`STORAGE_BACKEND=sqlite`).
