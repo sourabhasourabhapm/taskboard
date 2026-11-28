@@ -71,11 +71,32 @@ def test_update_rejects_bad_status(client):
 
 
 def test_filter_by_status(client):
-    a = client.post("/api/tasks", json={"title": "a"}).json()["id"]
-    client.post("/api/tasks", json={"title": "b"})
-    client.patch(f"/api/tasks/{a}", json={"status": "done"})
-    done = client.get("/api/tasks", params={"status": "done"}).json()
-    assert [t["id"] for t in done] == [a]
+    todo_id = client.post("/api/tasks", json={"title": "todo task"}).json()["id"]
+    prog_id = client.post("/api/tasks", json={"title": "in progress task"}).json()["id"]
+    done_id = client.post("/api/tasks", json={"title": "done task"}).json()["id"]
+    client.patch(f"/api/tasks/{prog_id}", json={"status": "in_progress"})
+    client.patch(f"/api/tasks/{done_id}", json={"status": "done"})
+
+    assert [t["id"] for t in client.get("/api/tasks").json()] == [todo_id, prog_id, done_id]
+    assert [t["id"] for t in client.get("/api/tasks", params={"status": "todo"}).json()] == [
+        todo_id
+    ]
+    assert [t["id"] for t in client.get("/api/tasks", params={"status": "in_progress"}).json()] == [
+        prog_id
+    ]
+    assert [t["id"] for t in client.get("/api/tasks", params={"status": "done"}).json()] == [
+        done_id
+    ]
+
+
+def test_filter_by_status_empty_and_invalid(client):
+    client.post("/api/tasks", json={"title": "only todo"})
+    res_empty = client.get("/api/tasks", params={"status": "done"})
+    assert res_empty.status_code == 200
+    assert res_empty.json() == []
+
+    for bad_status in ("blocked", ""):
+        assert client.get("/api/tasks", params={"status": bad_status}).status_code == 422
 
 
 def test_delete(client):
