@@ -38,7 +38,8 @@ gcloud services enable \
   artifactregistry.googleapis.com \
   iamcredentials.googleapis.com \
   sts.googleapis.com \
-  secretmanager.googleapis.com
+  secretmanager.googleapis.com \
+  firestore.googleapis.com
 
 step "Artifact Registry repo: ${AR_REPO} (${REGION})"
 exists gcloud artifacts repositories describe "$AR_REPO" --location "$REGION" ||
@@ -62,9 +63,17 @@ rm -f "$POLICY_FILE"
 step "Service accounts"
 exists gcloud iam service-accounts describe "$DEPLOY_SA" ||
   gcloud iam service-accounts create "$DEPLOY_SA_NAME" --display-name "Taskboard deployer (GitHub Actions)"
-# The runtime account gets no project roles: the app needs none.
 exists gcloud iam service-accounts describe "$RUNTIME_SA" ||
   gcloud iam service-accounts create "$RUNTIME_SA_NAME" --display-name "Taskboard runtime (Cloud Run)"
+
+step "Firestore database (Native mode, ${REGION})"
+exists gcloud firestore databases describe --database="(default)" ||
+  gcloud firestore databases create --database="(default)" --location="$REGION" --type=firestore-native
+
+step "Runtime permissions (least privilege)"
+# datastore.user: read/write tasks in Firestore; no other project roles
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member "serviceAccount:${RUNTIME_SA}" --role roles/datastore.user --condition None >/dev/null
 
 step "Deployer permissions (least privilege)"
 # run.admin: deploy services and allow public access to this demo app
