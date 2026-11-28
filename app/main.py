@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app import __version__
-from app.store import TaskStore
+from app.store import TaskStoreProtocol, create_store
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("taskboard")
@@ -65,9 +65,9 @@ class Task(BaseModel):
     created_at: str
 
 
-def create_app(db_path: str | None = None) -> FastAPI:
+def create_app(db_path: str | None = None, store: TaskStoreProtocol | None = None) -> FastAPI:
     init_sentry()
-    store = TaskStore(db_path or os.getenv("DB_PATH", ":memory:"))
+    active_store = store or create_store(db_path)
     app = FastAPI(title="Taskboard", version=__version__)
 
     @app.get("/health")
@@ -80,29 +80,29 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.get("/api/tasks", response_model=list[Task])
     def list_tasks(status: Status | None = None) -> list[dict]:
-        return store.list(status)
+        return active_store.list(status)
 
     @app.post("/api/tasks", response_model=Task, status_code=201)
     def create_task(body: TaskIn) -> dict:
-        return store.create(body.title)
+        return active_store.create(body.title)
 
     @app.get("/api/tasks/{task_id}", response_model=Task)
     def get_task(task_id: int) -> dict:
-        task = store.get(task_id)
+        task = active_store.get(task_id)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return task
 
     @app.patch("/api/tasks/{task_id}", response_model=Task)
     def update_task(task_id: int, body: TaskPatch) -> dict:
-        task = store.update(task_id, title=body.title, status=body.status)
+        task = active_store.update(task_id, title=body.title, status=body.status)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return task
 
     @app.delete("/api/tasks/{task_id}", status_code=204)
     def delete_task(task_id: int) -> Response:
-        if not store.delete(task_id):
+        if not active_store.delete(task_id):
             raise HTTPException(status_code=404, detail="Task not found")
         return Response(status_code=204)
 

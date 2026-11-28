@@ -78,7 +78,7 @@ What it sets up:
 
 - **Artifact Registry** repo `taskboard` for container images.
 - **`taskboard-deployer`** service account: can deploy Cloud Run, push to this one image repo and act as the runtime account. Nothing else.
-- **`taskboard-runtime`** service account: what the app runs as. No project roles.
+- **`taskboard-runtime`** service account: what the app runs as. Has `roles/datastore.user` for Firestore (plus Secret Accessor on `sentry-dsn` if Sentry is enabled).
 - **Workload Identity Federation**: GitHub Actions in *your repo only* can sign in as the deployer. No service-account key is ever created or stored.
 - The six GitHub repo variables the deploy workflow needs (set for you if `gh` is signed in, otherwise printed).
 
@@ -87,7 +87,7 @@ What it sets up:
 Push to `main` (or run **Actions → Deploy → Run workflow**). After CI passes, the Deploy workflow builds the image, deploys it to Cloud Run and checks `/health`. The URL appears in the run summary.
 
 The service is public (`--allow-unauthenticated`) and capped at one instance, which keeps it inside Cloud Run's free tier for a demo.
-Tasks are stored in SQLite inside the container, so they reset on each deploy until the Firestore story is done.
+In production (`APP_ENV=prod`), tasks are stored in **Google Firestore** (`STORAGE_BACKEND=firestore`); local runs and tests default to SQLite (`STORAGE_BACKEND=sqlite`).
 
 ## 6. Sentry (optional, 5 min)
 

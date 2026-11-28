@@ -1,17 +1,32 @@
-"""SQLite-backed task storage.
+"""Task storage backends (SQLite for local/tests, Firestore for Cloud Run).
 
-Cloud Run containers are stateless, so the default database lives in the
-container and resets on each new revision. The backlog story "Persist tasks
-in Firestore" swaps this out; the rest of the app only talks to TaskStore.
+The rest of the app talks to TaskStoreProtocol so SQLite and Firestore share
+the exact same interface.
 """
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from datetime import UTC, datetime
+from typing import Any, Protocol
 
 VALID_STATUSES = ("todo", "in_progress", "done")
+
+
+class TaskStoreProtocol(Protocol):
+    def list(self, status: str | None = None) -> list[dict]: ...
+
+    def get(self, task_id: int) -> dict | None: ...
+
+    def create(self, title: str) -> dict: ...
+
+    def update(
+        self, task_id: int, title: str | None = None, status: str | None = None
+    ) -> dict | None: ...
+
+    def delete(self, task_id: int) -> bool: ...
 
 
 class TaskStore:
@@ -83,3 +98,111 @@ class TaskStore:
             cur = self._conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
             self._conn.commit()
         return cur.rowcount > 0
+
+
+class FirestoreTaskStore:
+    """Google Cloud Firestore-backed task storage using monotonic integer IDs."""
+
+    def __init__(
+        self,
+        collection_name: str = "tasks",
+        meta_collection: str = "_meta",
+        counter_doc: str = "tasks",
+        client: Any | None = None,
+    ) -> None:
+        self._collection_name = collection_name
+        self._meta_collection = meta_collection
+        self._counter_doc = counter_doc
+        self._client = client
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            from google.cloud import firestore
+
+            project = os.getenv("FIRESTORE_PROJECT") or os.getenv("GCP_PROJECT_ID") or None
+            database = os.getenv("FIRESTORE_DATABASE") or "(default)"
+            self._client = firestore.Client(project=project, database=database)
+        return self._client
+
+    def list(self, status: str | None = None) -> list[dict]:
+        coll = self._get_client().collection(self._collection_name)
+        if status:
+            from google.cloud.firestore_v1.base_query import FieldFilter
+
+            docs = coll.where(filter=FieldFilter("status", "==", status)).stream()
+        else:
+            docs = coll.stream()
+        items = [data for snap in docs if (data := snap.to_dict()) is not None]
+        return sorted(items, key=lambda item: item["id"])
+
+    def get(self, task_id: int) -> dict | None:
+        snap = self._get_client().collection(self._collection_name).document(str(task_id)).get()
+        if not snap.exists:
+            return None
+        data = snap.to_dict()
+        return dict(data) if data is not None else None
+
+    def create(self, title: str) -> dict:
+        from google.cloud import firestore
+
+        client = self._get_client()
+        counter_ref = client.collection(self._meta_collection).document(self._counter_doc)
+        tasks_coll = client.collection(self._collection_name)
+        now = datetime.now(UTC).isoformat(timespec="seconds")
+
+        @firestore.transactional
+        def _allocate_and_create(transaction: Any) -> dict:
+            snap = counter_ref.get(transaction=transaction)
+            last_id = (snap.to_dict() or {}).get("last_id", 0) if snap.exists else 0
+            next_id = int(last_id) + 1
+            task = {
+                "id": next_id,
+                "title": title,
+                "status": "todo",
+                "created_at": now,
+            }
+            transaction.set(counter_ref, {"last_id": next_id})
+            transaction.set(tasks_coll.document(str(next_id)), task)
+            return task
+
+        return _allocate_and_create(client.transaction())
+
+    def update(
+        self, task_id: int, title: str | None = None, status: str | None = None
+    ) -> dict | None:
+        doc_ref = self._get_client().collection(self._collection_name).document(str(task_id))
+        snap = doc_ref.get()
+        if not snap.exists:
+            return None
+        updates: dict[str, str] = {}
+        if title is not None:
+            updates["title"] = title
+        if status is not None:
+            updates["status"] = status
+        if updates:
+            doc_ref.update(updates)
+        task = dict(snap.to_dict() or {})
+        task.update(updates)
+        return task
+
+    def delete(self, task_id: int) -> bool:
+        doc_ref = self._get_client().collection(self._collection_name).document(str(task_id))
+        snap = doc_ref.get()
+        if not snap.exists:
+            return False
+        doc_ref.delete()
+        return True
+
+
+def create_store(db_path: str | None = None) -> TaskStoreProtocol:
+    """Return SQLite TaskStore for local/tests or FirestoreTaskStore in prod."""
+    if db_path is not None:
+        return TaskStore(db_path)
+    backend = os.getenv("STORAGE_BACKEND") or (
+        "firestore" if os.getenv("APP_ENV") == "prod" else "sqlite"
+    )
+    if backend == "firestore":
+        return FirestoreTaskStore()
+    if backend == "sqlite":
+        return TaskStore(os.getenv("DB_PATH", ":memory:"))
+    raise ValueError(f"Unsupported STORAGE_BACKEND: {backend!r}")
