@@ -82,7 +82,7 @@
       render();
     });
 
-    api("/healthz").then(h => { document.getElementById("version").textContent = `v${h.version} · ${h.env}`; });
+    api("/health").then(h => { document.getElementById("version").textContent = `v${h.version} · ${h.env}`; });
     render();
   </script>
 </body>

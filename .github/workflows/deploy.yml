@@ -81,5 +81,5 @@ jobs:
         run: |
           URL=$(gcloud run services describe "$SERVICE" --region "${{ vars.GCP_REGION }}" \
                 --project "${{ vars.GCP_PROJECT_ID }}" --format 'value(status.url)')
-          curl -fsS "$URL/healthz"
+          curl -fsS "$URL/health"
           echo "### Deployed to $URL" >> "$GITHUB_STEP_SUMMARY"

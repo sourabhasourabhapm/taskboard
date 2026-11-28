@@ -9,10 +9,13 @@ def client() -> TestClient:
     return TestClient(create_app(db_path=":memory:"))
 
 
-def test_healthz(client):
-    res = client.get("/healthz")
+def test_health(client):
+    res = client.get("/health")
     assert res.status_code == 200
-    assert res.json()["status"] == "ok"
+    data = res.json()
+    assert data["status"] == "ok"
+    assert "version" in data
+    assert "env" in data
 
 
 def test_index_serves_ui(client):
