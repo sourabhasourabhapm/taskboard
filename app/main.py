@@ -9,7 +9,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app import __version__
 from app.store import TaskStore
@@ -40,13 +40,22 @@ def init_sentry() -> bool:
     return True
 
 
+def _strip_title(value: object) -> object:
+    """Strip surrounding whitespace so blank titles fail min_length validation."""
+    return value.strip() if isinstance(value, str) else value
+
+
 class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+
+    _normalize_title = field_validator("title", mode="before")(_strip_title)
 
 
 class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     status: Status | None = None
+
+    _normalize_title = field_validator("title", mode="before")(_strip_title)
 
 
 class Task(BaseModel):
@@ -75,7 +84,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.post("/api/tasks", response_model=Task, status_code=201)
     def create_task(body: TaskIn) -> dict:
-        return store.create(body.title.strip())
+        return store.create(body.title)
 
     @app.get("/api/tasks/{task_id}", response_model=Task)
     def get_task(task_id: int) -> dict:
@@ -86,8 +95,7 @@ def create_app(db_path: str | None = None) -> FastAPI:
 
     @app.patch("/api/tasks/{task_id}", response_model=Task)
     def update_task(task_id: int, body: TaskPatch) -> dict:
-        title = body.title.strip() if body.title else None
-        task = store.update(task_id, title=title, status=body.status)
+        task = store.update(task_id, title=body.title, status=body.status)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return task

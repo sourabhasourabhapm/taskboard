@@ -33,8 +33,28 @@ def test_create_and_list(client):
     assert client.get("/api/tasks").json() == [task]
 
 
-def test_create_rejects_empty_title(client):
-    assert client.post("/api/tasks", json={"title": ""}).status_code == 422
+@pytest.mark.parametrize("bad_title", ["", "   ", "\t\n", "a" * 201])
+def test_create_rejects_invalid_title(client, bad_title):
+    assert client.post("/api/tasks", json={"title": bad_title}).status_code == 422
+    assert client.get("/api/tasks").json() == []
+
+
+def test_get_task_by_id(client):
+    created = client.post("/api/tasks", json={"title": "Read docs"}).json()
+    res = client.get(f"/api/tasks/{created['id']}")
+    assert res.status_code == 200
+    assert res.json() == created
+
+
+def test_update_title_and_rejects_blank_title(client):
+    task_id = client.post("/api/tasks", json={"title": "Old title"}).json()["id"]
+    res = client.patch(f"/api/tasks/{task_id}", json={"title": "  New title  "})
+    assert res.status_code == 200
+    assert res.json()["title"] == "New title"
+
+    for bad_title in ("", "   "):
+        assert client.patch(f"/api/tasks/{task_id}", json={"title": bad_title}).status_code == 422
+    assert client.get(f"/api/tasks/{task_id}").json()["title"] == "New title"
 
 
 def test_update_status(client):
