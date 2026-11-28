@@ -1,7 +1,9 @@
+import builtins
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from app.main import create_app, init_sentry
 
 
 @pytest.fixture
@@ -138,3 +140,42 @@ def test_delete(client):
 def test_missing_task_returns_404(client, method):
     kwargs = {"json": {"title": "x"}} if method == "patch" else {}
     assert getattr(client, method)("/api/tasks/999", **kwargs).status_code == 404
+
+
+def test_init_sentry_disabled_when_dsn_unset_or_blank(monkeypatch):
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    assert init_sentry() is False
+
+    monkeypatch.setenv("SENTRY_DSN", "   \n")
+    assert init_sentry() is False
+
+
+def test_init_sentry_configures_release_and_environment(monkeypatch):
+    import sentry_sdk
+
+    captured: dict = {}
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kwargs: captured.update(kwargs))
+    monkeypatch.setenv("SENTRY_DSN", "  https://key@o1.ingest.sentry.io/123 \n")
+    monkeypatch.setenv("APP_VERSION", "deadbeef1234")
+    monkeypatch.setenv("APP_ENV", "prod")
+
+    assert init_sentry() is True
+    assert captured == {
+        "dsn": "https://key@o1.ingest.sentry.io/123",
+        "release": "deadbeef1234",
+        "environment": "prod",
+        "traces_sample_rate": 0.1,
+    }
+
+
+def test_init_sentry_handles_missing_sdk(monkeypatch):
+    monkeypatch.setenv("SENTRY_DSN", "https://key@o1.ingest.sentry.io/123")
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "sentry_sdk":
+            raise ImportError("missing")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    assert init_sentry() is False
