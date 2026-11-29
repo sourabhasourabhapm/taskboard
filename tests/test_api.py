@@ -216,3 +216,12 @@ def test_ui_includes_due_date_input_and_overdue_marker(client):
     assert 'id="due-date"' in html
     assert "Overdue" in html
     assert "task overdue" in html
+
+
+def test_ui_supports_drag_and_drop_and_keyboard_arrows(client):
+    html = client.get("/").text
+    assert "row.draggable = true" in html
+    assert 'addEventListener("dragstart"' in html
+    assert 'addEventListener("dragover"' in html
+    assert 'addEventListener("drop"' in html
+    assert "Move back" in html and "Move forward" in html
