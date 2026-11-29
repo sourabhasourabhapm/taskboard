@@ -1,7 +1,9 @@
+import builtins
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import create_app
+from app.main import create_app, init_sentry
 
 
 @pytest.fixture
@@ -16,6 +18,15 @@ def test_health(client):
     assert data["status"] == "ok"
     assert "version" in data
     assert "env" in data
+
+
+def test_health_reports_staging_env(monkeypatch):
+    monkeypatch.setenv("APP_ENV", "staging")
+    monkeypatch.setenv("APP_VERSION", "abc123def456")
+    staging_client = TestClient(create_app(db_path=":memory:"))
+    res = staging_client.get("/health")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok", "version": "abc123def456", "env": "staging"}
 
 
 def test_index_serves_ui(client):
@@ -129,3 +140,97 @@ def test_delete(client):
 def test_missing_task_returns_404(client, method):
     kwargs = {"json": {"title": "x"}} if method == "patch" else {}
     assert getattr(client, method)("/api/tasks/999", **kwargs).status_code == 404
+
+
+def test_init_sentry_disabled_when_dsn_unset_or_blank(monkeypatch):
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    assert init_sentry() is False
+
+    monkeypatch.setenv("SENTRY_DSN", "   \n")
+    assert init_sentry() is False
+
+
+def test_init_sentry_configures_release_and_environment(monkeypatch):
+    import sentry_sdk
+
+    captured: dict = {}
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kwargs: captured.update(kwargs))
+    monkeypatch.setenv("SENTRY_DSN", "  https://key@o1.ingest.sentry.io/123 \n")
+    monkeypatch.setenv("APP_VERSION", "deadbeef1234")
+    monkeypatch.setenv("APP_ENV", "prod")
+
+    assert init_sentry() is True
+    assert captured == {
+        "dsn": "https://key@o1.ingest.sentry.io/123",
+        "release": "deadbeef1234",
+        "environment": "prod",
+        "traces_sample_rate": 0.1,
+    }
+
+
+def test_init_sentry_handles_missing_sdk(monkeypatch):
+    monkeypatch.setenv("SENTRY_DSN", "https://key@o1.ingest.sentry.io/123")
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "sentry_sdk":
+            raise ImportError("missing")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    assert init_sentry() is False
+
+
+def test_no_cloud_run_reserved_paths():
+    app = create_app(db_path=":memory:")
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        assert not path.endswith("z"), f"Cloud Run reserves paths ending in 'z': {path}"
+        assert not path.startswith("/_ah/"), f"Cloud Run reserves /_ah/* paths: {path}"
+        assert path != "/eventlog", "Cloud Run reserves /eventlog"
+
+
+def test_due_dates_sort_overdue_first_and_patch(client):
+    no_due = client.post("/api/tasks", json={"title": "No deadline"}).json()
+    future = client.post("/api/tasks", json={"title": "Later", "due_date": "2099-12-31"}).json()
+    overdue = client.post("/api/tasks", json={"title": "Urgent", "due_date": "2020-01-01"}).json()
+
+    assert no_due["due_date"] is None
+    assert overdue["due_date"] == "2020-01-01"
+
+    tasks = client.get("/api/tasks").json()
+    assert [t["id"] for t in tasks] == [overdue["id"], future["id"], no_due["id"]]
+
+    # Updating status preserves existing due_date; explicit null clears it.
+    moved = client.patch(f"/api/tasks/{overdue['id']}", json={"status": "in_progress"}).json()
+    assert moved["due_date"] == "2020-01-01"
+
+    cleared = client.patch(f"/api/tasks/{overdue['id']}", json={"due_date": None}).json()
+    assert cleared["due_date"] is None
+    bad_res = client.post("/api/tasks", json={"title": "Bad", "due_date": "not-a-date"})
+    assert bad_res.status_code == 422
+
+
+def test_ui_includes_due_date_input_and_overdue_marker(client):
+    html = client.get("/").text
+    assert 'id="due-date"' in html
+    assert "Overdue" in html
+    assert "task overdue" in html
+
+
+def test_ui_supports_drag_and_drop_and_keyboard_arrows(client):
+    html = client.get("/").text
+    assert "row.draggable = true" in html
+    assert 'addEventListener("dragstart"' in html
+    assert 'addEventListener("dragover"' in html
+    assert 'addEventListener("drop"' in html
+    assert "Move back" in html and "Move forward" in html
+
+
+def test_ui_includes_empty_hints_and_error_banner(client):
+    html = client.get("/").text
+    assert 'id="error-banner"' in html
+    assert 'role="alert"' in html
+    assert "empty-hint" in html
+    assert "No tasks to do yet" in html
+    assert "Unable to load tasks: the API appears to be down." in html
