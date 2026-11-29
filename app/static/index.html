@@ -28,9 +28,12 @@
     .task-body span { overflow-wrap:anywhere; }
     .due { font-size:12px; color:var(--muted); }
     .due.overdue { color:var(--accent); font-weight:600; }
+    .empty-hint { color:var(--muted); font-size:13px; margin:8px 4px; font-style:italic; }
+    #error-banner { margin:0 32px 16px; padding:10px 14px; border-radius:8px; background:#fbeae5; border:1px solid #e5b3a3; color:#7a2711; font-size:14px; }
     .actions { display:flex; gap:2px; flex-shrink:0; }
     @media (max-width: 720px) {
       header, form { padding-left:16px; padding-right:16px; }
+      #error-banner { margin:0 16px 16px; }
       main { grid-template-columns:1fr; padding:0 16px 24px; }
     }
   </style>
@@ -42,6 +45,7 @@
     <input id="due-date" type="date" aria-label="Due date">
     <button type="submit">Add</button>
   </form>
+  <div id="error-banner" role="alert" hidden></div>
   <main>
     <section data-status="todo"><h2>To do</h2><div class="list"></div></section>
     <section data-status="in_progress"><h2>In progress</h2><div class="list"></div></section>
@@ -49,6 +53,23 @@
   </main>
   <script>
     const ORDER = ["todo", "in_progress", "done"];
+    const EMPTY_HINTS = {
+      todo: "No tasks to do yet — add one above.",
+      in_progress: "Nothing in progress — move or drag a task here.",
+      done: "No completed tasks yet.",
+    };
+
+    function showError(message) {
+      const banner = document.getElementById("error-banner");
+      banner.textContent = message;
+      banner.hidden = false;
+    }
+
+    function clearError() {
+      const banner = document.getElementById("error-banner");
+      banner.textContent = "";
+      banner.hidden = true;
+    }
 
     async function api(path, options = {}) {
       const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
@@ -70,7 +91,14 @@
     }
 
     async function render() {
-      const tasks = await api("/api/tasks");
+      let tasks;
+      try {
+        tasks = await api("/api/tasks");
+        clearError();
+      } catch (err) {
+        showError("Unable to load tasks: the API appears to be down. Please try again shortly.");
+        return;
+      }
       const today = todayIso();
       document.querySelectorAll("section").forEach(s => s.querySelector(".list").replaceChildren());
       for (const t of tasks) {
@@ -106,23 +134,51 @@
         row.append(body, actions);
         document.querySelector(`section[data-status="${t.status}"] .list`).append(row);
       }
+      document.querySelectorAll("section[data-status]").forEach(section => {
+        const list = section.querySelector(".list");
+        if (list.children.length === 0) {
+          const hint = document.createElement("p");
+          hint.className = "empty-hint";
+          hint.textContent = EMPTY_HINTS[section.dataset.status] || "No tasks here.";
+          list.append(hint);
+        }
+      });
     }
 
-    async function move(id, status) { await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }); render(); }
-    async function remove(id) { await api(`/api/tasks/${id}`, { method: "DELETE" }); render(); }
+    async function move(id, status) {
+      try {
+        await api(`/api/tasks/${id}`, { method: "PATCH", body: JSON.stringify({ status }) });
+        await render();
+      } catch (err) {
+        showError("Unable to update task: the API appears to be down.");
+      }
+    }
+
+    async function remove(id) {
+      try {
+        await api(`/api/tasks/${id}`, { method: "DELETE" });
+        await render();
+      } catch (err) {
+        showError("Unable to delete task: the API appears to be down.");
+      }
+    }
 
     document.getElementById("new-task").addEventListener("submit", async e => {
       e.preventDefault();
       const input = document.getElementById("title");
       const dueInput = document.getElementById("due-date");
       if (!input.value.trim()) return;
-      await api("/api/tasks", {
-        method: "POST",
-        body: JSON.stringify({ title: input.value, due_date: dueInput.value || null }),
-      });
-      input.value = "";
-      dueInput.value = "";
-      render();
+      try {
+        await api("/api/tasks", {
+          method: "POST",
+          body: JSON.stringify({ title: input.value, due_date: dueInput.value || null }),
+        });
+        input.value = "";
+        dueInput.value = "";
+        await render();
+      } catch (err) {
+        showError("Unable to add task: the API appears to be down.");
+      }
     });
 
     document.querySelectorAll("section[data-status]").forEach(section => {
