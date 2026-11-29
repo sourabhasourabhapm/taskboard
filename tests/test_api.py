@@ -225,3 +225,12 @@ def test_ui_supports_drag_and_drop_and_keyboard_arrows(client):
     assert 'addEventListener("dragover"' in html
     assert 'addEventListener("drop"' in html
     assert "Move back" in html and "Move forward" in html
+
+
+def test_ui_includes_empty_hints_and_error_banner(client):
+    html = client.get("/").text
+    assert 'id="error-banner"' in html
+    assert 'role="alert"' in html
+    assert "empty-hint" in html
+    assert "No tasks to do yet" in html
+    assert "Unable to load tasks: the API appears to be down." in html
