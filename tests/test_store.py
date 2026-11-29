@@ -179,3 +179,50 @@ def test_create_store_selects_backend(monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "invalid")
     with pytest.raises(ValueError, match="Unsupported STORAGE_BACKEND"):
         create_store()
+
+
+def test_firestore_store_due_date_sorting_and_legacy_docs():
+    client = _FakeFirestoreClient()
+    # Seed a legacy document created before due_date existed.
+    client.collections["tasks"] = {
+        "1": {
+            "id": 1,
+            "title": "Legacy",
+            "status": "todo",
+            "created_at": "2026-11-28T00:00:00+00:00",
+        }
+    }
+    client.collections["_meta"] = {"tasks": {"last_id": 1}}
+    store = FirestoreTaskStore(client=client)
+
+    later = store.create("Later", due_date="2099-05-01")
+    overdue = store.create("Overdue", due_date="2020-01-15")
+    assert [t["id"] for t in store.list()] == [overdue["id"], later["id"], 1]
+    assert store.get(1)["due_date"] is None
+
+    cleared = store.update(overdue["id"], due_date=None)
+    assert cleared is not None and cleared["due_date"] is None
+    assert [t["id"] for t in store.list()] == [later["id"], 1, overdue["id"]]
+
+
+def test_sqlite_migrates_existing_table_without_due_date(tmp_path):
+    import sqlite3
+
+    db_file = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        "CREATE TABLE tasks ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+        "title TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO tasks (title, status, created_at) "
+        "VALUES ('Old', 'todo', '2026-11-28T00:00:00+00:00')"
+    )
+    conn.commit()
+    conn.close()
+
+    store = TaskStore(str(db_file))
+    created = store.create("New", due_date="2020-01-01")
+    assert [t["title"] for t in store.list()] == ["New", "Old"]
+    assert created["due_date"] == "2020-01-01"

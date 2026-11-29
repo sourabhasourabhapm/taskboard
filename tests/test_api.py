@@ -188,3 +188,31 @@ def test_no_cloud_run_reserved_paths():
         assert not path.endswith("z"), f"Cloud Run reserves paths ending in 'z': {path}"
         assert not path.startswith("/_ah/"), f"Cloud Run reserves /_ah/* paths: {path}"
         assert path != "/eventlog", "Cloud Run reserves /eventlog"
+
+
+def test_due_dates_sort_overdue_first_and_patch(client):
+    no_due = client.post("/api/tasks", json={"title": "No deadline"}).json()
+    future = client.post("/api/tasks", json={"title": "Later", "due_date": "2099-12-31"}).json()
+    overdue = client.post("/api/tasks", json={"title": "Urgent", "due_date": "2020-01-01"}).json()
+
+    assert no_due["due_date"] is None
+    assert overdue["due_date"] == "2020-01-01"
+
+    tasks = client.get("/api/tasks").json()
+    assert [t["id"] for t in tasks] == [overdue["id"], future["id"], no_due["id"]]
+
+    # Updating status preserves existing due_date; explicit null clears it.
+    moved = client.patch(f"/api/tasks/{overdue['id']}", json={"status": "in_progress"}).json()
+    assert moved["due_date"] == "2020-01-01"
+
+    cleared = client.patch(f"/api/tasks/{overdue['id']}", json={"due_date": None}).json()
+    assert cleared["due_date"] is None
+    bad_res = client.post("/api/tasks", json={"title": "Bad", "due_date": "not-a-date"})
+    assert bad_res.status_code == 422
+
+
+def test_ui_includes_due_date_input_and_overdue_marker(client):
+    html = client.get("/").text
+    assert 'id="due-date"' in html
+    assert "Overdue" in html
+    assert "task overdue" in html
