@@ -6,9 +6,9 @@
 |---|---|---|---|---|---|
 | Static checks | Lint, formatting, common security issues | ruff (`S` rules) | Every PR (CI) | Developer | No errors |
 | Unit / API | Each endpoint, validation, 404s, status filter | pytest + FastAPI TestClient | Every PR (CI) | Developer | All pass; coverage at least 80% |
-| Container | Image builds, starts, answers `/healthz` | Docker in CI | Every PR (CI) | Developer | Health check passes within 20 s |
+| Container | Image builds, starts, answers `/health` | Docker in CI | Every PR (CI) | Developer | Health check passes within 20 s |
 | Staging | Feature checks on the staging service (before it exists in DEV Sprint 3: on the internal-only production service) | Manual, against acceptance criteria | Each story before Done | QA | Every acceptance criterion met |
-| Smoke | `/healthz` after each deploy | Deploy workflow | Every deploy | Automatic | 200 OK; else roll back |
+| Smoke | `/health` after each deploy | Deploy workflow | Every deploy | Automatic | 200 OK; else roll back |
 | UAT | Real tasks by real users | Manual, scripted scenarios below | 13–15 Jan | Product Owner + team | Sign-off on all scenarios |
 | Non-functional | Response time, security headers, accessibility basics | Browser dev tools, Lighthouse | Once in DEV Sprint 3 | QA | Page loads under 2 s; no critical accessibility issues |
 

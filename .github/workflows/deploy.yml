@@ -1,4 +1,4 @@
-# Deploys main to Google Cloud Run.
+# Deploys main to Cloud Run staging first, verifies /health, then promotes the same image to production.
 # Auth uses Workload Identity Federation: no service-account key is stored in GitHub.
 # Repo variables (Settings -> Secrets and variables -> Actions -> Variables) come from
 # infra/gcp-setup.sh: GCP_PROJECT_ID, GCP_REGION, GCP_WIF_PROVIDER, GCP_DEPLOY_SA, GCP_RUNTIME_SA.
@@ -21,10 +21,12 @@ concurrency:
 
 env:
   SERVICE: taskboard
+  STAGING_SERVICE: taskboard-staging
   REPO: taskboard
 
 jobs:
-  deploy:
+  deploy-staging:
+    name: Deploy to staging
     # Only deploy when CI passed on a push to this repo's main (or when started by hand).
     # The event + repository checks stop a fork PR from a branch named "main" triggering a deploy.
     # Skipped (not failed) until infra/gcp-setup.sh has set the GCP_* repo variables.
@@ -35,7 +37,10 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
-    environment: production
+    environment: staging
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      version: ${{ steps.image.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -61,7 +66,44 @@ jobs:
           echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
           echo "version=${SHA::12}" >> "$GITHUB_OUTPUT"
 
-      - name: Deploy to Cloud Run
+      - name: Deploy to Cloud Run (staging)
+        run: |
+          SECRETS_FLAG=""
+          if [ "${{ vars.USE_SENTRY }}" = "true" ]; then
+            SECRETS_FLAG="--set-secrets=SENTRY_DSN=sentry-dsn:latest"
+          fi
+          gcloud run deploy "$STAGING_SERVICE" \
+            --project "${{ vars.GCP_PROJECT_ID }}" \
+            --region "${{ vars.GCP_REGION }}" \
+            --image "${{ steps.image.outputs.image }}" \
+            --service-account "${{ vars.GCP_RUNTIME_SA }}" \
+            --set-env-vars "APP_ENV=staging,APP_VERSION=${{ steps.image.outputs.version }}" \
+            --max-instances 1 \
+            --allow-unauthenticated \
+            $SECRETS_FLAG
+
+      - name: Smoke test staging
+        run: |
+          URL=$(gcloud run services describe "$STAGING_SERVICE" --region "${{ vars.GCP_REGION }}" \
+                --project "${{ vars.GCP_PROJECT_ID }}" --format 'value(status.url)')
+          curl -fsS "$URL/health"
+          echo "### Staging deployed to $URL" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to production
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Promote staging image to Cloud Run (production)
         run: |
           SECRETS_FLAG=""
           if [ "${{ vars.USE_SENTRY }}" = "true" ]; then
@@ -70,16 +112,16 @@ jobs:
           gcloud run deploy "$SERVICE" \
             --project "${{ vars.GCP_PROJECT_ID }}" \
             --region "${{ vars.GCP_REGION }}" \
-            --image "${{ steps.image.outputs.image }}" \
+            --image "${{ needs.deploy-staging.outputs.image }}" \
             --service-account "${{ vars.GCP_RUNTIME_SA }}" \
-            --set-env-vars "APP_ENV=prod,APP_VERSION=${{ steps.image.outputs.version }}" \
+            --set-env-vars "APP_ENV=prod,APP_VERSION=${{ needs.deploy-staging.outputs.version }}" \
             --max-instances 1 \
             --allow-unauthenticated \
             $SECRETS_FLAG
 
-      - name: Smoke test
+      - name: Smoke test production
         run: |
           URL=$(gcloud run services describe "$SERVICE" --region "${{ vars.GCP_REGION }}" \
                 --project "${{ vars.GCP_PROJECT_ID }}" --format 'value(status.url)')
-          curl -fsS "$URL/healthz"
-          echo "### Deployed to $URL" >> "$GITHUB_STEP_SUMMARY"
+          curl -fsS "$URL/health"
+          echo "### Production deployed to $URL (image ${{ needs.deploy-staging.outputs.image }})" >> "$GITHUB_STEP_SUMMARY"

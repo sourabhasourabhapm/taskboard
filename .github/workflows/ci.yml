@@ -41,7 +41,7 @@ jobs:
           docker build -t taskboard:ci .
           docker run -d --name tb -p 8080:8080 taskboard:ci
           for i in $(seq 1 20); do
-            curl -fs http://localhost:8080/healthz && exit 0
+            curl -fs http://localhost:8080/health && exit 0
             sleep 1
           done
           docker logs tb

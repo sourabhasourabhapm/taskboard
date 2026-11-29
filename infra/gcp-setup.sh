@@ -38,7 +38,9 @@ gcloud services enable \
   artifactregistry.googleapis.com \
   iamcredentials.googleapis.com \
   sts.googleapis.com \
-  secretmanager.googleapis.com
+  secretmanager.googleapis.com \
+  firestore.googleapis.com \
+  monitoring.googleapis.com
 
 step "Artifact Registry repo: ${AR_REPO} (${REGION})"
 exists gcloud artifacts repositories describe "$AR_REPO" --location "$REGION" ||
@@ -62,9 +64,17 @@ rm -f "$POLICY_FILE"
 step "Service accounts"
 exists gcloud iam service-accounts describe "$DEPLOY_SA" ||
   gcloud iam service-accounts create "$DEPLOY_SA_NAME" --display-name "Taskboard deployer (GitHub Actions)"
-# The runtime account gets no project roles: the app needs none.
 exists gcloud iam service-accounts describe "$RUNTIME_SA" ||
   gcloud iam service-accounts create "$RUNTIME_SA_NAME" --display-name "Taskboard runtime (Cloud Run)"
+
+step "Firestore database (Native mode, ${REGION})"
+exists gcloud firestore databases describe --database="(default)" ||
+  gcloud firestore databases create --database="(default)" --location="$REGION" --type=firestore-native
+
+step "Runtime permissions (least privilege)"
+# datastore.user: read/write tasks in Firestore; no other project roles
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member "serviceAccount:${RUNTIME_SA}" --role roles/datastore.user --condition None >/dev/null
 
 step "Deployer permissions (least privilege)"
 # run.admin: deploy services and allow public access to this demo app
@@ -128,6 +138,59 @@ if command -v gh >/dev/null && gh auth status >/dev/null 2>&1; then
 else
   echo "gh CLI not signed in. Add these under Settings -> Secrets and variables -> Actions -> Variables:"
   printf '  %s\n' "${VARS[@]}"
+fi
+
+step "Uptime check and alert (/health)"
+SERVICE_URL="$(gcloud run services describe taskboard --region "$REGION" --format 'value(status.url)' 2>/dev/null || true)"
+if [ -n "$SERVICE_URL" ]; then
+  SERVICE_HOST="${SERVICE_URL#https://}"
+  UPTIME_NAME="Taskboard /health"
+  CHECK_ID="$(gcloud monitoring uptime list-configs --project "$PROJECT_ID" \
+    --filter="displayName=\"${UPTIME_NAME}\"" --format='value(name)' | head -n1 || true)"
+  if [ -z "$CHECK_ID" ]; then
+    CHECK_ID="$(gcloud monitoring uptime create "$UPTIME_NAME" \
+      --project "$PROJECT_ID" \
+      --resource-type=uptime-url \
+      --resource-labels="host=${SERVICE_HOST},project_id=${PROJECT_ID}" \
+      --protocol=https --path=/health --port=443 --period=1 --timeout=10 \
+      --format='value(name)')"
+    echo "Created uptime check on https://${SERVICE_HOST}/health."
+  fi
+  CHECK_SHORT_ID="${CHECK_ID##*/}"
+  if [ -n "${ALERT_EMAIL:-}" ]; then
+    CHANNEL_NAME="$(gcloud beta monitoring channels list --project "$PROJECT_ID" \
+      --filter="type=\"email\" AND labels.email_address=\"${ALERT_EMAIL}\"" \
+      --format='value(name)' | head -n1 || true)"
+    if [ -z "$CHANNEL_NAME" ]; then
+      CHANNEL_NAME="$(gcloud beta monitoring channels create \
+        --project "$PROJECT_ID" \
+        --display-name="Taskboard Alerts" \
+        --type=email \
+        --channel-labels="email_address=${ALERT_EMAIL}" \
+        --format='value(name)')"
+    fi
+    POLICY_NAME="Taskboard /health down (5 min)"
+    EXISTING_POLICY="$(gcloud beta monitoring policies list --project "$PROJECT_ID" \
+      --filter="displayName=\"${POLICY_NAME}\"" --format='value(name)' | head -n1 || true)"
+    if [ -z "$EXISTING_POLICY" ]; then
+      gcloud beta monitoring policies create \
+        --project "$PROJECT_ID" \
+        --display-name="$POLICY_NAME" \
+        --condition-display-name="/health failing for 5 minutes" \
+        --condition-filter="metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND resource.type=\"uptime_url\" AND metric.labels.check_id=\"${CHECK_SHORT_ID}\"" \
+        --if="< 1" \
+        --duration="300s" \
+        --aggregation='{"alignmentPeriod":"300s","perSeriesAligner":"ALIGN_FRACTION_TRUE"}' \
+        --notification-channels="$CHANNEL_NAME" \
+        --combiner="OR" \
+        --enabled >/dev/null
+      echo "Created 5-minute uptime alert policy for ${ALERT_EMAIL}."
+    fi
+  else
+    echo "Skipped email alert policy (run again with ALERT_EMAIL=... to add it)."
+  fi
+else
+  echo "Skipped uptime check (Cloud Run service 'taskboard' not deployed yet)."
 fi
 
 printf '\nDone. Push to main and the Deploy workflow will ship to Cloud Run.\n'
