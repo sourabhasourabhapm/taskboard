@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import logging
 import os
+from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app import __version__
-from app.store import TaskStoreProtocol, create_store
+from app.store import UNSET, TaskStoreProtocol, create_store
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 log = logging.getLogger("taskboard")
@@ -47,6 +48,7 @@ def _strip_title(value: object) -> object:
 
 class TaskIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+    due_date: date | None = None
 
     _normalize_title = field_validator("title", mode="before")(_strip_title)
 
@@ -54,6 +56,7 @@ class TaskIn(BaseModel):
 class TaskPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     status: Status | None = None
+    due_date: date | None = None
 
     _normalize_title = field_validator("title", mode="before")(_strip_title)
 
@@ -63,6 +66,7 @@ class Task(BaseModel):
     title: str
     status: Status
     created_at: str
+    due_date: date | None = None
 
 
 def create_app(db_path: str | None = None, store: TaskStoreProtocol | None = None) -> FastAPI:
@@ -84,7 +88,8 @@ def create_app(db_path: str | None = None, store: TaskStoreProtocol | None = Non
 
     @app.post("/api/tasks", response_model=Task, status_code=201)
     def create_task(body: TaskIn) -> dict:
-        return active_store.create(body.title)
+        due_date = body.due_date.isoformat() if body.due_date is not None else None
+        return active_store.create(body.title, due_date=due_date)
 
     @app.get("/api/tasks/{task_id}", response_model=Task)
     def get_task(task_id: int) -> dict:
@@ -95,7 +100,10 @@ def create_app(db_path: str | None = None, store: TaskStoreProtocol | None = Non
 
     @app.patch("/api/tasks/{task_id}", response_model=Task)
     def update_task(task_id: int, body: TaskPatch) -> dict:
-        task = active_store.update(task_id, title=body.title, status=body.status)
+        due_date: Any = UNSET
+        if "due_date" in body.model_fields_set:
+            due_date = body.due_date.isoformat() if body.due_date is not None else None
+        task = active_store.update(task_id, title=body.title, status=body.status, due_date=due_date)
         if task is None:
             raise HTTPException(status_code=404, detail="Task not found")
         return task

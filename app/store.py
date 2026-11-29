@@ -13,6 +13,25 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 VALID_STATUSES = ("todo", "in_progress", "done")
+UNSET: Any = object()
+
+
+def _normalize_task(data: dict) -> dict:
+    task = dict(data)
+    task.setdefault("due_date", None)
+    return task
+
+
+def _sort_tasks(tasks: list[dict]) -> list[dict]:
+    """Sort tasks with due dates first (earliest/overdue at top), then by id."""
+    return sorted(
+        tasks,
+        key=lambda item: (
+            item.get("due_date") is None,
+            item.get("due_date") or "",
+            item["id"],
+        ),
+    )
 
 
 class TaskStoreProtocol(Protocol):
@@ -20,10 +39,14 @@ class TaskStoreProtocol(Protocol):
 
     def get(self, task_id: int) -> dict | None: ...
 
-    def create(self, title: str) -> dict: ...
+    def create(self, title: str, due_date: str | None = None) -> dict: ...
 
     def update(
-        self, task_id: int, title: str | None = None, status: str | None = None
+        self,
+        task_id: int,
+        title: str | None = None,
+        status: str | None = None,
+        due_date: Any = UNSET,
     ) -> dict | None: ...
 
     def delete(self, task_id: int) -> bool: ...
@@ -41,10 +64,16 @@ class TaskStore:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     title TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'todo',
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    due_date TEXT
                 )
                 """
             )
+            cols = {
+                row["name"] for row in self._conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "due_date" not in cols:
+                self._conn.execute("ALTER TABLE tasks ADD COLUMN due_date TEXT")
             self._conn.commit()
 
     def list(self, status: str | None = None) -> list[dict]:
@@ -53,29 +82,32 @@ class TaskStore:
         if status:
             query += " WHERE status = ?"
             params = (status,)
-        query += " ORDER BY id"
         with self._lock:
             rows = self._conn.execute(query, params).fetchall()
-        return [dict(r) for r in rows]
+        return _sort_tasks([_normalize_task(dict(r)) for r in rows])
 
     def get(self, task_id: int) -> dict | None:
         with self._lock:
             row = self._conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        return dict(row) if row else None
+        return _normalize_task(dict(row)) if row else None
 
-    def create(self, title: str) -> dict:
+    def create(self, title: str, due_date: str | None = None) -> dict:
         now = datetime.now(UTC).isoformat(timespec="seconds")
         with self._lock:
             cur = self._conn.execute(
-                "INSERT INTO tasks (title, status, created_at) VALUES (?, 'todo', ?)",
-                (title, now),
+                "INSERT INTO tasks (title, status, created_at, due_date) VALUES (?, 'todo', ?, ?)",
+                (title, now, due_date),
             )
             self._conn.commit()
             task_id = cur.lastrowid
         return self.get(task_id)  # type: ignore[arg-type,return-value]
 
     def update(
-        self, task_id: int, title: str | None = None, status: str | None = None
+        self,
+        task_id: int,
+        title: str | None = None,
+        status: str | None = None,
+        due_date: Any = UNSET,
     ) -> dict | None:
         if self.get(task_id) is None:
             return None
@@ -86,6 +118,9 @@ class TaskStore:
         if status is not None:
             fields.append("status = ?")
             params.append(status)
+        if due_date is not UNSET:
+            fields.append("due_date = ?")
+            params.append(due_date)
         if fields:
             params.append(task_id)
             with self._lock:
@@ -132,17 +167,17 @@ class FirestoreTaskStore:
             docs = coll.where(filter=FieldFilter("status", "==", status)).stream()
         else:
             docs = coll.stream()
-        items = [data for snap in docs if (data := snap.to_dict()) is not None]
-        return sorted(items, key=lambda item: item["id"])
+        items = [_normalize_task(data) for snap in docs if (data := snap.to_dict()) is not None]
+        return _sort_tasks(items)
 
     def get(self, task_id: int) -> dict | None:
         snap = self._get_client().collection(self._collection_name).document(str(task_id)).get()
         if not snap.exists:
             return None
         data = snap.to_dict()
-        return dict(data) if data is not None else None
+        return _normalize_task(data) if data is not None else None
 
-    def create(self, title: str) -> dict:
+    def create(self, title: str, due_date: str | None = None) -> dict:
         from google.cloud import firestore
 
         client = self._get_client()
@@ -160,6 +195,7 @@ class FirestoreTaskStore:
                 "title": title,
                 "status": "todo",
                 "created_at": now,
+                "due_date": due_date,
             }
             transaction.set(counter_ref, {"last_id": next_id})
             transaction.set(tasks_coll.document(str(next_id)), task)
@@ -168,20 +204,26 @@ class FirestoreTaskStore:
         return _allocate_and_create(client.transaction())
 
     def update(
-        self, task_id: int, title: str | None = None, status: str | None = None
+        self,
+        task_id: int,
+        title: str | None = None,
+        status: str | None = None,
+        due_date: Any = UNSET,
     ) -> dict | None:
         doc_ref = self._get_client().collection(self._collection_name).document(str(task_id))
         snap = doc_ref.get()
         if not snap.exists:
             return None
-        updates: dict[str, str] = {}
+        updates: dict[str, Any] = {}
         if title is not None:
             updates["title"] = title
         if status is not None:
             updates["status"] = status
+        if due_date is not UNSET:
+            updates["due_date"] = due_date
         if updates:
             doc_ref.update(updates)
-        task = dict(snap.to_dict() or {})
+        task = _normalize_task(snap.to_dict() or {})
         task.update(updates)
         return task
 
