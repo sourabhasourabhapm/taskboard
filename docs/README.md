@@ -12,6 +12,7 @@ These are written to become Confluence pages under a **Taskboard (INIT-taskboard
 | 6 | [Test strategy](06-test-strategy.md) | Planning, used in build and UAT | |
 | 7 | [Definition of Ready and Done](07-definition-of-ready-and-done.md) | Every sprint | |
 | 8 | [Release checklist and Go/No-Go](08-release-checklist.md) | Release, hypercare | Gate 3: Go/No-Go |
+| 10 | [User stories](10-user-stories.md) | Planning, build | |
 | 9 | [Knowledge transfer](09-knowledge-transfer.md) (systems, IDs, CI/CD, status, Antigravity handover) | Handover | |
 
 Gate 4 (closure) uses the KPIs in the business case: compare actuals against the targets, then hold the final retrospective.
